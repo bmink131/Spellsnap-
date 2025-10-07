@@ -1,0 +1,136 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SpellSnap Lite</title>
+<style>
+:root{--bg:#0b1220;--panel:#0f172a;--text:#e5e7eb;--muted:#9ca3af;--accent:#2563eb}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;background:var(--bg);color:var(--text)}
+header{padding:14px 16px;border-bottom:1px solid #1f2937;background:#111827;position:sticky;top:0;z-index:2}
+h1{margin:0;font-size:20px}main{max-width:780px;margin:0 auto;padding:16px}
+.panel{background:var(--panel);border:1px solid #23314b;border-radius:12px;padding:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,input,textarea{padding:12px;border-radius:10px;border:1px solid #374151;background:#0b1220;color:var(--text)}
+button{background:var(--accent);border-color:var(--accent);cursor:pointer}
+button.secondary{background:#1f2937;border-color:#374151}
+button.big{font-size:18px;padding:14px 18px}
+textarea{width:100%;min-height:120px}
+#status{min-height:24px;color:#93c5fd;margin-top:10px}
+#preview{max-width:100%;border:1px dashed #374151;border-radius:8px;margin-top:10px;display:none}
+#study{display:none;margin-top:16px}
+#prompt{font-size:22px;margin:8px 0}
+#answer{font-size:18px;width:100%}
+#progress{color:var(--muted);margin-top:6px}
+.small{font-size:12px;color:var(--muted)}
+details{margin-top:10px}
+</style>
+<!-- OCR engine -->
+<script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+</head><body>
+<header><h1>SpellSnap Lite</h1></header>
+<main>
+  <div class="panel">
+    <div class="row">
+      <input id="file" type="file" accept="image/*" capture="environment">
+      <button id="btnExtract" class="big">Extract Words</button>
+      <button id="btnStart" class="secondary big">Start Study</button>
+    </div>
+    <div class="small"><b>iOS tips:</b> Open this page in <b>Safari</b> over <b>https</b>. If photos are <b>HEIC</b>, take a <b>screenshot</b> of the list (PNG) or set Camera → Formats → <b>Most Compatible</b>.</div>
+    <img id="preview" alt="preview">
+    <div id="status"></div>
+    <textarea id="words" placeholder="The words will appear here (you can also type or paste)."></textarea>
+
+    <details>
+      <summary class="small">Share / Import (optional)</summary>
+      <div class="row" style="margin-top:8px;">
+        <button id="btnShare" class="secondary">Copy share link</button>
+        <input id="importLink" placeholder="Paste share link here" style="flex:1;">
+        <button id="btnImport" class="secondary">Import</button>
+      </div>
+      <div id="shareMsg" class="small"></div>
+    </details>
+  </div>
+
+  <div id="study" class="panel">
+    <div id="prompt">Press ▶ to hear a word, then type it.</div>
+    <div class="row">
+      <button id="btnSpeak">▶ Play</button>
+      <button id="btnCheck">Check</button>
+      <button id="btnReveal" class="secondary">Reveal</button>
+      <button id="btnSkip" class="secondary">Skip</button>
+      <button id="btnReset" class="secondary">Restart</button>
+    </div>
+    <input id="answer" autocomplete="off" spellcheck="false" placeholder="Type it here" />
+    <div id="progress"></div>
+  </div>
+</main>
+
+<script>
+const $=s=>document.querySelector(s);
+const wordsBox=$('#words'),statusEl=$('#status'),preview=$('#preview');
+let LIST=[],Q=[],incorrect=[],current=null,rate=1.0;
+
+function say(t){const u=new SpeechSynthesisUtterance(t);u.rate=rate;speechSynthesis.cancel();speechSynthesis.speak(u)}
+function cleanWords(txt){return (txt||'').split(/\r?\n|[ ,;:\t]+/g).map(w=>w.replace(/[^A-Za-z']/g,'').trim()).filter(Boolean).filter(w=>w.length<=24).filter((w,i,a)=>a.findIndex(x=>x.toLowerCase()==w.toLowerCase())===i)}
+function toast(m){statusEl.textContent=m}
+function loadFromHash(){if(location.hash.startsWith('#import=')){try{const json=decodeURIComponent(escape(atob(location.hash.slice(8))));const data=JSON.parse(json);if(data&&Array.isArray(data.words)){wordsBox.value=data.words.join('\n');toast('Imported words from link')}}catch(e){}location.hash=''}}
+
+async function extract(){
+  const f=$('#file').files[0];
+  if(!f){alert('Take or choose a picture of the list.');return}
+  if(/heic|heif/i.test(f.type)||(/\.(heic)$/i.test(f.name))){toast('HEIC detected. Take a screenshot or switch Camera → Formats → Most Compatible.');return}
+  const url=URL.createObjectURL(f);preview.src=url;preview.style.display='block';
+  toast('Reading image…');
+  try{
+    const res=await Tesseract.recognize(f,'eng',{
+      logger:m=>{if(m.progress!=null)statusEl.textContent='OCR: '+(m.progress*100|0)+'%'},
+      corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.0.0/tesseract-core.wasm.js',
+      workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/worker.min.js',
+      langPath:'https://tessdata.projectnaptha.com/5',
+      tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'"
+    });
+    const text=res?.data?.text||'';const words=cleanWords(text);
+    toast(words.length?('Found '+words.length+' words.'):'Did not find clear words. Try a closer, brighter photo or a screenshot.');
+    if(words.length)wordsBox.value=words.join('\n');
+  }catch(e){toast('OCR failed: '+e.message)}
+  finally{URL.revokeObjectURL(url)}
+}
+
+function startStudy(){
+  const words=cleanWords(wordsBox.value);
+  if(!words.length){alert('Add some words first.');return}
+  LIST=words;Q=[...LIST];incorrect=[];current=null;$('#study').style.display='block';next();
+}
+function next(){
+  if(!Q.length){if(incorrect.length){Q=[...incorrect];incorrect=[]}else{$('#prompt').textContent='All done! 🎉';$('#progress').textContent='';return}}
+  current=Q.shift();$('#prompt').textContent='Press ▶ then type the word.';$('#answer').value='';$('#answer').focus();updateProgress();
+}
+function check(){
+  const g=($('#answer').value||'').trim();if(!g)return;
+  if(g.toLowerCase()===current.toLowerCase()){toast('✅ Correct')}
+  else{toast('❌ The word is "'+current+'"');incorrect.push(current)}
+  next();
+}
+function reveal(){ $('#prompt').textContent='Answer: '+current }
+function skip(){ incorrect.push(current); next() }
+function updateProgress(){const total=LIST.length;const left=Q.length+incorrect.length+(current?1:0);const done=total-left;$('#progress').textContent='Progress: '+done+'/'+total+' • Left: '+left}
+
+function makeShareLink(){
+  const words=cleanWords(wordsBox.value);if(!words.length){alert('No words to share.');return}
+  const json=JSON.stringify({version:1,words});const b64=btoa(unescape(encodeURIComponent(json)));
+  const link=location.origin+location.pathname+'#import='+b64;
+  (navigator.clipboard?navigator.clipboard.writeText(link).then(()=>$('#shareMsg').textContent='Share link copied.'):($('#shareMsg').textContent=link));
+}
+function importLink(){
+  const raw=($('#importLink').value||'').trim();if(!raw)return;
+  try{const url=new URL(raw);if(!url.hash.startsWith('#import='))throw new Error('Invalid link');
+      const b64=url.hash.slice(8);const json=decodeURIComponent(escape(atob(b64)));const data=JSON.parse(json);
+      if(data&&Array.isArray(data.words)){wordsBox.value=data.words.join('\n');toast('Imported '+data.words.length+' words.')}}catch(e){$('#shareMsg').textContent='Import error: '+e.message}
+}
+
+$('#btnExtract').onclick=extract;$('#btnStart').onclick=startStudy;$('#btnSpeak').onclick=()=>current&&say(current);
+$('#btnCheck').onclick=check;$('#btnReveal').onclick=reveal;$('#btnSkip').onclick=skip;$('#btnReset').onclick=startStudy;
+$('#btnShare').onclick=makeShareLink;$('#btnImport').onclick=importLink;
+
+document.addEventListener('paste',async(e)=>{if(e.clipboardData){for(const it of e.clipboardData.items){if(it.kind==='file'){const f=it.getAsFile();if(f){const url=URL.createObjectURL(f);preview.src=url;preview.style.display='block';toast('Reading pasted image…');try{const res=await Tesseract.recognize(f,'eng',{logger:m=>{if(m.progress!=null)statusEl.textContent='OCR: '+(m.progress*100|0)+'%'},corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.0.0/tesseract-core.wasm.js',workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/worker.min.js',langPath:'https://tessdata.projectnaptha.com/5',tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'"});const text=res?.data?.text||'';const words=cleanWords(text);if(words.length){wordsBox.value=words.join('\n');toast('Found '+words.length+' words.')}else{toast('No clear words found.')}}catch(err){toast('OCR failed: '+err.message)}finally{URL.revokeObjectURL(url)}return}}else if(it.kind==='string'){it.getAsString((txt)=>{const w=cleanWords(txt);if(w.length){wordsBox.value=w.join('\n');toast('Pasted text added')}})}}});
+loadFromHash();
+</script>
+</body></html>
